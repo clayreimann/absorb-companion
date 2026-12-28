@@ -1,0 +1,94 @@
+name: Companion Image
+
+# Runs the tests, then builds the companion's Docker image and pushes it to
+# ghcr.io/<owner>/<repository>, named after the repository it runs in, lower
+# cased, and tagged with the VERSION in server.mjs and any extra tags asked
+# for. Run it by hand only (`gh workflow run image.yml -f tags=latest`).
+#
+# A pushed image tag is live right away.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Extra image tags to push besides the version, separated by spaces"
+        required: false
+        type: string
+        default: latest
+      replace:
+        description: "Push again even if this version is already published"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  image:
+    name: Companion (Docker image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # The tests run on the same Node the image is built from.
+      - name: Run the tests
+        run: |
+          NODE_IMAGE=$(sed -n 's/^FROM //p' Dockerfile | head -n 1)
+          test -n "$NODE_IMAGE"
+          echo "NODE_IMAGE=$NODE_IMAGE" >> "$GITHUB_ENV"
+          docker run --rm --volume "$PWD:/src:ro" --workdir /src "$NODE_IMAGE" \
+            node --test server.test.mjs podcasts.test.mjs
+
+      - name: Read the version
+        id: version
+        run: |
+          VERSION=$(docker run --rm --volume "$PWD:/src:ro" --workdir /src "$NODE_IMAGE" \
+            node --input-type=module -e "const { VERSION } = await import('./server.mjs'); console.log(VERSION)")
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$'; then
+            echo "VERSION in server.mjs is not a plain version like 1.2.3: '$VERSION'"
+            exit 1
+          fi
+          echo "Version $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Docker image and push it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE_TAGS: ${{ inputs.tags }}
+          REPLACE: ${{ inputs.replace }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          TAGS=(--tag "$IMAGE:$VERSION")
+          for tag in $IMAGE_TAGS; do
+            if ! printf '%s' "$tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
+              echo "Not a usable image tag: $tag"
+              exit 1
+            fi
+            [ "$tag" = "$VERSION" ] && continue
+            TAGS+=(--tag "$IMAGE:$tag")
+          done
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create --use
+
+          if [ "$REPLACE" != "true" ]; then
+            if FOUND=$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1); then
+              echo "$IMAGE:$VERSION is already published. Raise VERSION in server.mjs, or run this again with replace on to push over it."
+              exit 1
+            # An image that was never pushed can also answer denied. A real
+            # denial stops the push below.
+            elif ! printf '%s' "$FOUND" | grep -Eqi 'not found|manifest unknown|name unknown|denied'; then
+              echo "Could not check whether $IMAGE:$VERSION is already published:"
+              echo "$FOUND"
+              exit 1
+            fi
+          fi
+
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.description=Absorb companion, a small store that sits beside an Audiobookshelf or BookOrbit server" \
+            "${TAGS[@]}" --push .
