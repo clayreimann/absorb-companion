@@ -1,7 +1,7 @@
 FROM node:24-alpine
 
 WORKDIR /opt/absorb-companion
-COPY server.mjs series.mjs podcasts.mjs ./
+COPY server.mjs series.mjs podcasts.mjs together.mjs ./
 
 # The companion listens on loopback unless told otherwise, which a container cannot be reached on.
 ENV ABSORB_COMPANION_HOST=0.0.0.0 ABSORB_COMPANION_DATA=/data

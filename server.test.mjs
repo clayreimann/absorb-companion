@@ -80,7 +80,7 @@ function fakeServer(kind) {
 }
 
 const syncOf = (list) => list.features.find((f) => f.id === 'sync');
-const SOCIAL = ['sync', 'ratings', 'rating-names', 'announcements', 'recommendations', 'notes', 'reading', 'series'];
+const SOCIAL = ['sync', 'ratings', 'rating-names', 'announcements', 'recommendations', 'notes', 'reading', 'together', 'series'];
 const json = (r) => r.json();
 
 async function start(kind, features, options = {}) {
@@ -1078,7 +1078,7 @@ test('with sync left out of the features, the sync address is not there', async 
 });
 
 test('the features setting', () => {
-  const all = ['sync', 'ratings', 'rating-names', 'announcements', 'recommendations', 'notes', 'reading', 'series', 'podcasts'];
+  const all = ['sync', 'ratings', 'rating-names', 'announcements', 'recommendations', 'notes', 'reading', 'together', 'series', 'podcasts'];
   assert.deepEqual(readFeatures(undefined), all);
   assert.deepEqual(readFeatures(''), all);
   assert.deepEqual(readFeatures('Sync, themes'), ['sync']);

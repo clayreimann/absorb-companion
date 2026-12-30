@@ -1,6 +1,6 @@
 # Absorb companion
 
-A small store that sits beside an Audiobookshelf or BookOrbit server, for things the server has no place for: Absorb settings kept in step between devices, ratings and reviews, recommendations, announcements from admins, what others are reading if they choose to share it, private notes on books, a series scan, and podcasts on BookOrbit.
+A small store that sits beside an Audiobookshelf or BookOrbit server, for things the server has no place for: Absorb settings kept in step between devices, ratings and reviews, recommendations, announcements from admins, what others are reading if they choose to share it, listening together, private notes on books, a series scan, and podcasts on BookOrbit.
 
 Run one companion per server. The Absorb apps find it at `/absorb/companion/` on the address they sign in at, so something has to forward that path to it. Normally that is the Absorb web container, with `COMPANION_URL: http://absorb-companion:8787`.
 
@@ -67,7 +67,7 @@ Sign in to the Absorb app as a server admin and open Settings, then Absorb compa
 
 The container starts as root only long enough to hand the data folder to `PUID` and `PGID`, then runs as that user. 1000 is the `node` user in the image. The folder is only gone through when it or something directly in it belongs to someone else, as after updating from a version that ran as root, so a normal start is quick. If the container is started as another user already, with `user:` in the compose file, it changes nothing and that user needs to be able to write the folder. `PUID: 0` keeps it running as root.
 
-The names `ABSORB_COMPANION_FEATURES` takes are `sync`, `ratings`, `rating-names`, `announcements`, `recommendations`, `notes`, `reading`, `series` and `podcasts`. Anything left out is never offered. Of the ones allowed, server admins pick which are on from the Absorb companion page in the app's settings. Ratings, recommendations, the series scan and podcasts start off. Notes are only offered on Audiobookshelf and podcasts only on BookOrbit, since each server already has the other.
+The names `ABSORB_COMPANION_FEATURES` takes are `sync`, `ratings`, `rating-names`, `announcements`, `recommendations`, `notes`, `reading`, `together`, `series` and `podcasts`. Anything left out is never offered. Of the ones allowed, server admins pick which are on from the Absorb companion page in the app's settings. Ratings, recommendations, listening together, the series scan and podcasts start off. Notes are only offered on Audiobookshelf and podcasts only on BookOrbit, since each server already has the other.
 
 ## The server key
 
@@ -83,6 +83,12 @@ With a key the companion can:
 
 The companion checks the key with the server, keeps it in `server-key.json` and never sends it back to any app. Removing it from the page also deletes a key the app created from the server.
 
+## Listening together
+
+For when people sit down with the same book and one of them plays it out loud. Whoever plays picks who is there, each of them says yes in their own Absorb, and their own place in the book follows along.
+
+The companion only passes the place on. Each person's own app writes it to their own account, right away if it is open and otherwise the next time it is, up to 30 days later. It ends when the person playing stops it, when the book is finished, or after two hours with nothing played. Someone who had not answered by then can still say they were there for two days.
+
 ## What is in /data
 
 - `companion.log`, and `companion.log.1` once it turns over: the log admins can read and save in the app.
@@ -90,6 +96,7 @@ The companion checks the key with the server, keeps it in `server-key.json` and 
 - `server-key.json`: the server API key an admin handed over. Treat it, and the folder, like a password.
 - `podcasts-secret`: what podcast stream links are signed with.
 - `ratings.json`, `announcements.json`, `recommendations.json`, `reading.json`, `notes.json`, `people.json`: things shared across the server.
+- `together.json`: who is listening together, and where in the book they are.
 - `series-scan.json`, `series-state.json`, `series-arrivals.json`, `series-removed.json`: the series scan.
 - `podcasts.json` and the `podcasts/` folder: the shows and their downloaded episodes.
 - `users/`: each person's own settings and podcast progress.
@@ -118,7 +125,7 @@ Nobody signs in to it. The app sends the sign-in it already has, the companion a
 ## Tests
 
 ```sh
-node --test server.test.mjs podcasts.test.mjs
+node --test server.test.mjs podcasts.test.mjs together.test.mjs
 ```
 
 Name the files. `node --test .` does not work on Windows here.

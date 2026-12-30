@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 
 import { createPodcasts } from './podcasts.mjs';
 import { FINISHED_YEARS, REGIONS, SCHEDULES, createArrivals, createSeriesScan, scanSettings } from './series.mjs';
+import { createTogether } from './together.mjs';
 
 export const VERSION = '0.1.0';
 const API = 1;
@@ -32,6 +33,8 @@ const FEATURE_DEFAULTS = {
   notes: true,
   // On, since nobody is shown until they choose to share for themselves.
   reading: true,
+  // Off until an admin says so: it shows people each other's names.
+  together: false,
   // Off until an admin has given the companion a key and wants it.
   series: false,
   // Off until an admin wants it: it fills the data folder with episodes.
@@ -192,6 +195,7 @@ export function createCompanion({
   keysRefusedMs = KEYS_REFUSED_MS,
   lookupFn,
   outsideFetchFn,
+  togetherNow,
 }) {
   const logFile = path.join(dataDir, 'companion.log');
   let logLine = Promise.resolve();
@@ -422,6 +426,8 @@ export function createCompanion({
   // Everyone who has used Absorb with this server, by the name the server
   // knows them as: who an admin can pick when a note is not for everyone.
   const people = shared('people.json', () => ({ items: {} }));
+
+  const together = createTogether({ shared, ...(togetherNow ? { now: togetherNow } : {}) });
 
   const podcasts = createPodcasts({
     dataDir,
@@ -1271,6 +1277,16 @@ export function createCompanion({
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  // The people picked in [to] without the one asking, or null when that
+  // leaves nobody or someone in it has not used Absorb with this server.
+  async function othersHere(to, user) {
+    const known = (await people.read()).items;
+    const prefix = user.kind + path.sep;
+    const wanted = Array.isArray(to) ? [...new Set(to)].filter((id) => id !== user.folder) : [];
+    const real = wanted.every((id) => typeof id === 'string' && id.startsWith(prefix) && Object.hasOwn(known, id));
+    return wanted.length && wanted.length <= MAX_RECIPIENTS && real ? wanted : null;
+  }
+
   async function recommendationsFor(data, user) {
     const known = (await people.read()).items;
     const newest = (a, b) => b.at - a.at;
@@ -2061,10 +2077,71 @@ export function createCompanion({
       return send(res, 200, { sharing: Object.hasOwn(data.by, user.folder), people: everyone });
     }
 
-    // Who a book can be recommended to: everyone else who uses Absorb here.
+    // Listening together: one person plays, the others have their place kept.
+    if (route === '/together' || route.startsWith('/together/')) {
+      if (!(await featuresOn()).includes('together')) {
+        return send(res, 404, { error: 'Listening together is not turned on here.' });
+      }
+      const allowed = {
+        '/together': ['GET', 'POST', 'DELETE'],
+        '/together/place': ['PUT'],
+        '/together/answer': ['PUT'],
+        '/together/kept': ['PUT'],
+      }[route];
+      if (!allowed) return send(res, 404, { error: 'The companion has nothing at this address.' });
+      if (!allowed.includes(req.method)) {
+        return send(res, 405, { error: `${allowed.join(', ')} only.` }, { allow: allowed.join(', ') });
+      }
+      const user = await person(req, res);
+      if (!user) return;
+      const now = async () => send(res, 200, await together.view(user.folder, (await people.read()).items));
+      const gone = () => send(res, 404, { error: 'That is over.' });
+      if (req.method === 'GET') return now();
+      if (req.method === 'DELETE') {
+        return (await together.stop(user, url.searchParams.get('id') || '')) ? now() : gone();
+      }
+      const asked = await smallBody(req, res);
+      if (!asked) return;
+
+      if (route === '/together/answer') {
+        if (typeof asked.id !== 'string' || typeof asked.join !== 'boolean') {
+          return send(res, 400, { error: 'Say which with id, and whether you join.' });
+        }
+        return (await together.answer(user, asked)) ? now() : gone();
+      }
+
+      const seconds = (v) => (typeof v === 'number' && v >= 0 && v <= MAX_POSITION ? Math.round(v * 1000) / 1000 : null);
+      const position = seconds(asked.position);
+      if (position == null) return send(res, 400, { error: 'Say where in the book with position, in seconds.' });
+      const duration = asked.duration == null ? 0 : seconds(asked.duration);
+      if (duration == null) return send(res, 400, { error: 'duration is in seconds.' });
+
+      if (route === '/together/place') {
+        if (typeof asked.id !== 'string') return send(res, 400, { error: 'Say which with id.' });
+        const going = await together.place(user, { id: asked.id, position, duration, finished: asked.finished === true });
+        return going ? now() : gone();
+      }
+      if (route === '/together/kept') {
+        if (typeof asked.id !== 'string') return send(res, 400, { error: 'Say which with id.' });
+        return (await together.caughtUp(user, { id: asked.id, position, stamp: asked.stamp })) ? now() : gone();
+      }
+
+      const item = typeof asked.item === 'string' ? asked.item : '';
+      if (!item || item.length > MAX_ID || /[\u0000-\u001f]/.test(item)) {
+        return send(res, 400, { error: 'Say which book with item.' });
+      }
+      const to = await othersHere(asked.to, user);
+      if (!to) return send(res, 400, { error: 'Pick people who have used Absorb with this server.' });
+      await together.start(user, { item, title: label(asked.title), author: label(asked.author), position, duration, to });
+      return now();
+    }
+
+    // Who a book can be recommended to, or listened to with: everyone else
+    // who uses Absorb here.
     if (route === '/people') {
-      if (!(await featuresOn()).includes('recommendations')) {
-        return send(res, 404, { error: 'Recommendations are not turned on here.' });
+      const on = await featuresOn();
+      if (!on.includes('recommendations') && !on.includes('together')) {
+        return send(res, 404, { error: 'Nothing here needs the people on this server.' });
       }
       if (req.method !== 'GET') return send(res, 405, { error: 'GET only.' }, { allow: 'GET' });
       const user = await person(req, res);
@@ -2129,13 +2206,8 @@ export function createCompanion({
       if (note == null || note.length > MAX_RECOMMENDATION_NOTE) {
         return send(res, 400, { error: `A note is up to ${MAX_RECOMMENDATION_NOTE} characters.` });
       }
-      const known = (await people.read()).items;
-      const prefix = user.kind + path.sep;
-      const wanted = Array.isArray(asked.to) ? [...new Set(asked.to)].filter((id) => id !== user.folder) : [];
-      const real = wanted.every((id) => typeof id === 'string' && id.startsWith(prefix) && Object.hasOwn(known, id));
-      if (!wanted.length || wanted.length > MAX_RECIPIENTS || !real) {
-        return send(res, 400, { error: 'Pick people who have used Absorb with this server.' });
-      }
+      const wanted = await othersHere(asked.to, user);
+      if (!wanted) return send(res, 400, { error: 'Pick people who have used Absorb with this server.' });
       const now = await recommendations.change((data) => {
         // Recommending the same book again adds people to the one already
         // sent. Nobody who has it gets it a second time.

@@ -1,5 +1,6 @@
-# Only the three server files go into the image.
+# Only the server files go into the image.
 *
 !server.mjs
 !series.mjs
 !podcasts.mjs
+!together.mjs

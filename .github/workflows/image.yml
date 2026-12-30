@@ -46,7 +46,7 @@ jobs:
           test -n "$NODE_IMAGE"
           echo "NODE_IMAGE=$NODE_IMAGE" >> "$GITHUB_ENV"
           docker run --rm --volume "$PWD:/src:ro" --workdir /src "$NODE_IMAGE" \
-            node --test server.test.mjs podcasts.test.mjs
+            node --test server.test.mjs podcasts.test.mjs together.test.mjs
 
       - name: Read the version
         id: version
